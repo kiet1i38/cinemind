@@ -17,7 +17,7 @@ from pathlib import Path
 
 from kmeans import assign_clusters, fit_clusters
 from decision_tree import chronological_split, classification_metrics, fit_preference_model, predict_liked
-from preference_features import label_for
+from preference_features import LIKED_MIN_RATING, label_for
 from hybrid_ranking import popularity_scores
 from user_behavior_features import ROOT, build_snapshot, group_by_user
 from week5_artifacts import TREE_FEATURES
@@ -242,6 +242,9 @@ def _serving_events(source, user_key) -> dict:
 
 
 def self_check() -> None:
+    sys.path.insert(0, str(BACKEND_SRC))
+    from cinemind.recommendations.baseline_features import LIKED_MIN_RATING as SERVED_LIKED_MIN
+    assert float(LIKED_MIN_RATING) == SERVED_LIKED_MIN, "mining and serving disagree on the liked threshold"
     source, cutoff = _fixture_source()
     snapshot = build_snapshot(source, COHORT, cutoff)
     bundle, report = fit_clusters(snapshot)

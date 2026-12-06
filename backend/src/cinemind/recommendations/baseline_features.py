@@ -28,6 +28,8 @@ POPULARITY_VERSION = "week6-tfidf-popularity-v2"
 BASELINE_VERSION = "week6-baseline-v1"
 HISTORY_DAYS = 30
 RECENT_DAYS = 7
+# Why 8: docs/rating-label-thresholds.md. Must match mining preference_features.LIKED_MIN_RATING.
+LIKED_MIN_RATING = 8.0
 
 
 def parse_event_time(value: Any) -> datetime | None:
@@ -134,7 +136,7 @@ def user_profile(
     liked_ids = sorted(
         show_id
         for show_id, event in latest.items()
-        if (_rating_value(event) or 0.0) >= 7.0
+        if (_rating_value(event) or 0.0) >= LIKED_MIN_RATING
         and (_event_time(event) or cutoff) >= history_start
         and show_id in catalog_genres
     )

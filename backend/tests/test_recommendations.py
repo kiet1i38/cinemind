@@ -91,6 +91,18 @@ class RecommendationCoreTests(unittest.TestCase):
         self.assertGreater(scores["close"], scores["unrelated"])
         self.assertGreater(scores["liked"], scores["unrelated"])
 
+    def test_liked_history_starts_at_rating_eight(self):
+        now = datetime(2026, 10, 16, tzinfo=timezone.utc)
+        vectors = {"seed": {"space": 1.0}, "close": {"space": 1.0}}
+
+        def scores(rating):
+            return content_similarity_scores(
+                [{"show_id": "seed", "rating": rating, "event_at": now.isoformat()}], vectors, now=now,
+            )
+
+        self.assertEqual(scores(7.5), {})
+        self.assertGreater(scores(8)["close"], 0.0)
+
     def test_rank_recommendations_respects_supplied_now(self):
         catalog = [
             title("drama-high", "Drama High", 2024, ["Drama"]),

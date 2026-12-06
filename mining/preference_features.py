@@ -11,6 +11,10 @@ from tfidf import build_baseline_rows, fit_tfidf
 
 COHORTS = {"team_test", "public_user", "synthetic", "unknown"}
 LABELS = ("disliked", "neutral", "liked")
+# Why these cut points: docs/rating-label-thresholds.md. LIKED_MIN_RATING must match
+# backend baseline_features.LIKED_MIN_RATING; week6_baseline_export --self-check asserts it.
+DISLIKED_MAX_RATING = Decimal("4.5")
+LIKED_MIN_RATING = Decimal("8")
 BASIC_FEATURES = (
     "completion_ratio", "play_count", "repeat_watch_flag",
     "total_watch_seconds", "days_since_last_interaction",
@@ -55,14 +59,10 @@ def label_for(value, context):
         raise ValueError(f"{context}: rating must be between 0 and 10")
     if rating * 2 != (rating * 2).to_integral_value():
         raise ValueError(f"{context}: rating must use half-star increments")
-    if rating <= 3:
+    if rating <= DISLIKED_MAX_RATING:
         return "disliked"
-    if rating < 4:
-        raise ValueError(f"{context}: rating 3.5 has no frozen label")
-    if rating <= 6:
+    if rating < LIKED_MIN_RATING:
         return "neutral"
-    if rating < 7:
-        raise ValueError(f"{context}: rating 6.5 has no frozen label")
     return "liked"
 
 
@@ -280,7 +280,7 @@ def self_check():
     t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
     ratings = [
         {"target_key": "r0", "user_key": "u1", "cohort": "synthetic", "show_id": "b", "event_time": t0, "rating_value": "8", "label": "liked"},
-        {"target_key": "r1", "user_key": "u1", "cohort": "synthetic", "show_id": "a", "event_time": t0 + timedelta(days=2), "rating_value": "7", "label": "liked"},
+        {"target_key": "r1", "user_key": "u1", "cohort": "synthetic", "show_id": "a", "event_time": t0 + timedelta(days=2), "rating_value": "8", "label": "liked"},
     ]
     watches = [
         {"watch_key": "w0", "user_key": "u1", "cohort": "synthetic", "show_id": "b", "event_time": t0 + timedelta(days=1), "watch_seconds": 60, "completion_rate": 0.5, "duration_basis": "movie_minutes"},
@@ -294,7 +294,7 @@ def self_check():
     multi_likes = [
         {"target_key": "m1", "user_key": "u2", "cohort": "synthetic", "show_id": "b", "event_time": t0, "rating_value": "9", "label": "liked"},
         {"target_key": "m2", "user_key": "u2", "cohort": "synthetic", "show_id": "c", "event_time": t0 + timedelta(days=1), "rating_value": "8", "label": "liked"},
-        {"target_key": "m3", "user_key": "u2", "cohort": "synthetic", "show_id": "a", "event_time": t0 + timedelta(days=2), "rating_value": "7", "label": "liked"},
+        {"target_key": "m3", "user_key": "u2", "cohort": "synthetic", "show_id": "a", "event_time": t0 + timedelta(days=2), "rating_value": "8", "label": "liked"},
     ]
     multi = next(row for row in build_rows(multi_likes, [], [], catalog) if row["target_key"] == "m3")
     baseline_rows = build_baseline_rows(catalog)
@@ -307,11 +307,12 @@ def self_check():
     assert abs(multi["content_profile_similarity"] - expected) < 1e-12, "profile similarity is not cosine-normalized"
     assert abs(mean_dot - expected) > 1e-6, "fixture cannot separate cosine from an unnormalized mean dot"
     assert label_for("0", "fixture") == "disliked" and label_for("10", "fixture") == "liked"
-    for gap in ("3.5", "6.5"):
-        try:
-            label_for(gap, "fixture")
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"unmapped rating {gap} accepted")
+    expected = {"4.5": "disliked", "5": "neutral", "7.5": "neutral", "8": "liked"}
+    assert all(label_for(value, "fixture") == label for value, label in expected.items()), "label boundaries moved"
+    try:
+        label_for("7.25", "fixture")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("non half-star rating accepted")
     print("self-check ok: strict time cutoff, labels, and prior-positive profile")

@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
+from cinemind.recommendations.baseline_features import LIKED_MIN_RATING
+
 
 COMPONENT_WEIGHTS = {
     "popularity": 0.50,
@@ -61,7 +63,7 @@ def content_similarity_scores(
     for event in ratings:
         rating = _finite(event.get("rating"))
         show_id = str(event.get("show_id") or "")
-        if rating is None or rating < 7.0:
+        if rating is None or rating < LIKED_MIN_RATING:
             continue
         vector = content_vectors.get(show_id)
         if not isinstance(vector, Mapping):
@@ -248,7 +250,7 @@ def rank_recommendations(
     popularity = _clamped_component(popularity_raw) if popularity_raw else {}
 
     profile = _user_genre_profile(ratings, catalog_by_id, now=now)
-    liked = [event for event in ratings if (_finite(event.get("rating")) or 0.0) >= 7.0]
+    liked = [event for event in ratings if (_finite(event.get("rating")) or 0.0) >= LIKED_MIN_RATING]
     content_raw: dict[str, float] = {}
     similarity = content_similarity or {}
     for item in available:

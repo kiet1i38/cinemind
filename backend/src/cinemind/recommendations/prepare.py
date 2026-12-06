@@ -22,7 +22,7 @@ from cinemind.recommendations.artifacts import (
     _validate_artifact,
     seal_artifact,
 )
-from cinemind.recommendations.baseline_features import CLUSTER_SPACE, baseline_readiness
+from cinemind.recommendations.baseline_features import CLUSTER_SPACE, LIKED_MIN_RATING, baseline_readiness
 
 
 MAX_INPUT_FILE_BYTES = 64 * 1024 * 1024
@@ -356,7 +356,7 @@ def _build_popularity(
     counts: Counter[str] = Counter()
     for user_key in cohort_map:
         for show_id, event in latest_ratings.get(user_key, {}).items():
-            if event["rating"] >= Decimal("7") and show_id in catalog_ids:
+            if event["rating"] >= Decimal(str(LIKED_MIN_RATING)) and show_id in catalog_ids:
                 counts[show_id] += 1
     maximum = max(counts.values(), default=0)
     if maximum <= 0:
