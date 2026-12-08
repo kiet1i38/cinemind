@@ -104,15 +104,27 @@ def _source(ratings, watches, searches, genres, universe) -> dict:
 
 def _training_rows(source, vectors, helpers, cutoff: datetime) -> list[dict]:
     rows = []
+    sources_by_user = {
+        user_key: _source(
+            ratings,
+            source["watches_by_user"].get(user_key, []),
+            source["searches_by_user"].get(user_key, []),
+            source["catalog_genres"],
+            source["genre_universe"],
+        )
+        for user_key, ratings in source["ratings_by_user"].items()
+    }
     for event in source["ratings"]:
         if event["event_time"] >= cutoff or event["label"] is None:
             continue
-        snapshot = build_snapshot(source, COHORT, event["event_time"])
-        user = snapshot["users"].get(event["user_key"])
+        user_key = event["user_key"]
+        snapshot = build_snapshot(sources_by_user[user_key], COHORT, event["event_time"])
+        user = snapshot["users"].get(user_key)
         if user is None:
             continue
-        content = helpers["similarity"](user["liked_ids"], vectors)
-        features = helpers["rows"](user, snapshot["catalog_genres"], [event["show_id"]], content)
+        candidate_ids = [event["show_id"]]
+        content = helpers["similarity"](user["liked_ids"], vectors, candidate_ids=candidate_ids)
+        features = helpers["rows"](user, snapshot["catalog_genres"], candidate_ids, content)
         row = {name: features[event["show_id"]][index] for index, name in enumerate(TREE_FEATURES)}
         row.update({"label": event["label"], "rated_at": event["event_time"], "show_id": event["show_id"]})
         rows.append(row)

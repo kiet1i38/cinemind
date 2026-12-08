@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID
 
 from cinemind.recommendations.artifacts import RecommendationArtifactStore, seal_artifact
@@ -97,6 +98,12 @@ class BaselineReadinessTests(unittest.TestCase):
 
 
 class LiveBaselineTests(unittest.TestCase):
+    def setUp(self):
+        clock = patch("cinemind.recommendations.service.datetime", wraps=datetime)
+        service_datetime = clock.start()
+        self.addCleanup(clock.stop)
+        service_datetime.now.return_value = datetime(2026, 10, 17, tzinfo=timezone.utc)
+
     def _service(self, ratings):
         artifact = {
             "schema_version": 1,

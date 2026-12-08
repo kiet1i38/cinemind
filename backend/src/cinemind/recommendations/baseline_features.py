@@ -202,9 +202,12 @@ def assign_scaled_cluster(vector: list[float], model: Mapping[str, Any]) -> int 
 
 
 def equal_weight_similarity(
-    liked_ids: list[str], vectors: Mapping[str, Mapping[str, float]]
+    liked_ids: list[str],
+    vectors: Mapping[str, Mapping[str, float]],
+    *,
+    candidate_ids: list[str] | None = None,
 ) -> dict[str, float] | None:
-    """Cosine of the mean L2-normalized liked-title vector against every title."""
+    """Cosine of the mean L2-normalized liked-title vector against candidates."""
 
     accumulator: dict[str, float] = defaultdict(float)
     count = 0
@@ -225,7 +228,9 @@ def equal_weight_similarity(
         return None
     unit = {token: value / norm for token, value in mean.items()}
     scores: dict[str, float] = {}
-    for show_id, vector in vectors.items():
+    candidates = vectors if candidate_ids is None else candidate_ids
+    for show_id in candidates:
+        vector = vectors.get(show_id)
         if not isinstance(vector, Mapping):
             continue
         dot = math.fsum(float(value) * unit.get(str(token), 0.0) for token, value in vector.items())
