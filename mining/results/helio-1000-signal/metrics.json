@@ -71,5 +71,43 @@
       "neutral": 0.3128,
       "liked": 0.4345
     }
+  },
+  "ranking": {
+    "holdout_cutoff": "2026-11-25T05:55:19.328494+00:00",
+    "eligible_users": 833,
+    "users_with_liked_history": 825,
+    "cluster_model": "ready",
+    "metrics": {
+      "cluster/ndcg@10": 0.004987,
+      "cluster/ndcg@5": 0.003635,
+      "cluster/precision@10": 0.003962,
+      "cluster/precision@5": 0.004082,
+      "cluster/recall@10": 0.007142,
+      "cluster/recall@5": 0.003623,
+      "content/ndcg@10": 0.018445,
+      "content/ndcg@5": 0.015277,
+      "content/precision@10": 0.010684,
+      "content/precision@5": 0.013205,
+      "content/recall@10": 0.025866,
+      "content/recall@5": 0.015279,
+      "hybrid/ndcg@10": 0.009643,
+      "hybrid/ndcg@5": 0.005906,
+      "hybrid/precision@10": 0.007203,
+      "hybrid/precision@5": 0.005762,
+      "hybrid/recall@10": 0.014574,
+      "hybrid/recall@5": 0.005327,
+      "p_like/ndcg@10": 0.088959,
+      "p_like/ndcg@5": 0.06756,
+      "p_like/precision@10": 0.053902,
+      "p_like/precision@5": 0.055702,
+      "p_like/recall@10": 0.124523,
+      "p_like/recall@5": 0.067212,
+      "popularity/ndcg@10": 0.003043,
+      "popularity/ndcg@5": 0.00179,
+      "popularity/precision@10": 0.002641,
+      "popularity/precision@5": 0.002161,
+      "popularity/recall@10": 0.00482,
+      "popularity/recall@5": 0.001411
+    }
   }
 }

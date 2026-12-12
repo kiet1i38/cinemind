@@ -20,8 +20,13 @@ import numpy
 from sklearn.metrics import f1_score
 
 from decision_tree import chronological_split, fit_preference_model, matrix
+from evaluate_helio_1000 import catalog_for_ranking, owned_ratings
+from hybrid_ranking import popularity_scores, ranking_metrics
+from kmeans import fit_clusters
+from user_behavior_features import build_future_targets, build_snapshot
+from week6_tree_export import build_tree_model
 from preference_features import LABELS, prepare_events
-from week6_baseline_export import TREE_FEATURES, _aware, _backend, _catalog, _content_vectors, _csv_rows, _read_json, _source, _training_rows
+from week6_baseline_export import COHORT, TREE_FEATURES, _aware, _cluster_fragment, _backend, _catalog, _content_vectors, _csv_rows, _read_json, _source, _training_rows
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL = ROOT / "mining/data/helio-1000"
@@ -35,6 +40,7 @@ LEVELS = {
 }
 BOOTSTRAP_ROUNDS = 1000
 RETIME_STEP = timedelta(hours=6)
+RANKING_MODES = ("popularity", "content", "cluster", "p_like", "hybrid")
 
 
 def user_rng(user_key, seed):
@@ -134,6 +140,55 @@ def evaluate(features, seed):
     return results
 
 
+def ranking_models(source, features, cutoff):
+    """Popularity, cluster and tree fitted only on history before the ranking cutoff."""
+    prior = build_snapshot(source, COHORT, cutoff)
+    bundle, cluster_report = fit_clusters(prior)
+    cluster = _cluster_fragment(prior, bundle, cluster_report)["cluster_model"] if bundle else None
+    train, validation, _ = chronological_split([row for row in features if row["rated_at"] < cutoff])
+    tree_bundle, _ = fit_preference_model(train, validation, feature_order=TREE_FEATURES)
+    return {"popularity": popularity_scores(prior) or {}, "cluster_model": cluster,
+            "tree_model": build_tree_model(tree_bundle)}, prior
+
+
+def ranking_report(source, features, catalog, vectors, end):
+    """Replay service.recommend for every user with a held-out liked title, in all five modes."""
+    from cinemind.recommendations.baseline_features import live_cluster_id, live_tree_features
+    from cinemind.recommendations.core import content_similarity_scores, rank_recommendations
+
+    times = sorted({row["event_time"] for row in source["ratings"]})
+    cutoff = times[int(len(times) * 0.8)]
+    models, prior = ranking_models(source, features, cutoff)
+    artifact = {**models, "content_vectors": vectors}
+    genres, titles = source["catalog_genres"], set(source["catalog_genres"])
+    candidates = {user: titles.difference(prior["users"].get(user, {}).get("seen", ())) for user in source["ratings_by_user"]}
+    positives = defaultdict(set)
+    for row in build_future_targets(source, cutoff, end, candidates):
+        if row["label"] == "liked":
+            positives[row["user_key"]].add(row["show_id"])
+    scores = defaultdict(list)
+    for index, (user_key, relevant) in enumerate(sorted(positives.items())):
+        ratings = owned_ratings(source, user_key, cutoff)
+        seen = titles - candidates[user_key]
+        tree_rows = live_tree_features(ratings, [], [], genres, vectors, sorted(candidates[user_key]), cutoff)
+        context = dict(catalog=catalog, ratings=ratings, seen_show_ids=seen, artifact=artifact, limit=10,
+                       content_similarity=content_similarity_scores(ratings, vectors, now=cutoff),
+                       tree_features_by_show=tree_rows, now=cutoff,
+                       assigned_cluster=live_cluster_id(ratings, [], [], genres, models["cluster_model"], cutoff))
+        for mode in RANKING_MODES:
+            ranking = [item["title"]["show_id"] for item in rank_recommendations(algorithm=mode, **context)["items"]]
+            for k in (5, 10):
+                for metric, value in ranking_metrics(ranking, relevant, k).items():
+                    if metric in ("precision", "recall", "ndcg"):
+                        scores[f"{mode}/{metric}@{k}"].append(value)
+        if index % 100 == 0:
+            print(f"ranking: {index}/{len(positives)} users", flush=True)
+    warm = sum(bool(prior["users"].get(user, {}).get("liked_ids")) for user in positives)
+    return {"holdout_cutoff": cutoff.isoformat(), "eligible_users": len(positives), "users_with_liked_history": warm,
+            "cluster_model": "ready" if models["cluster_model"] else "none",
+            "metrics": {name: round(float(numpy.mean(values)), 6) for name, values in sorted(scores.items())}}
+
+
 def write_csv(path, fields, rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
@@ -186,9 +241,12 @@ def main():
         _csv_rows(args.output / "ratings.csv"), _csv_rows(ORIGINAL / "watches_for_mining.csv"),
         _csv_rows(ORIGINAL / "searches.csv"))
     source = _source(ratings, watches, searches, genres, universe)
-    features = _training_rows(source, _content_vectors(catalog), _backend(), cutoff)
+    vectors = _content_vectors(catalog)
+    features = _training_rows(source, vectors, _backend(), cutoff)
     report = {"noise": args.noise, "seed": args.seed, "labels": dict(Counter(r["label"] for r in ratings)),
               "tree_rows": len(features), **evaluate(features, args.seed)}
+    print(json.dumps(report, indent=2), flush=True)
+    report["ranking"] = ranking_report(source, features, catalog_for_ranking(CATALOG), vectors, cutoff)
     args.metrics.parent.mkdir(parents=True, exist_ok=True)
     args.metrics.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
