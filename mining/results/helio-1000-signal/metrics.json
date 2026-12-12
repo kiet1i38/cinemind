@@ -7,6 +7,7 @@
     "liked": 17515
   },
   "tree_rows": 34030,
+  "oracle_ceiling_macro_f1": 0.7094,
   "supports": {
     "train": {
       "neutral": 5689,
@@ -72,11 +73,55 @@
       "liked": 0.4345
     }
   },
+  "ablation": {
+    "original_timestamps_6_features": {
+      "macro_f1": 0.4101,
+      "ci95": [
+        0.3783,
+        0.4388
+      ],
+      "train_rows": 2863
+    },
+    "retimed_6_features": {
+      "macro_f1": 0.4235,
+      "ci95": [
+        0.412,
+        0.4351
+      ],
+      "train_rows": 20418
+    },
+    "retimed_6_features_balanced": {
+      "macro_f1": 0.5063,
+      "ci95": [
+        0.494,
+        0.5192
+      ],
+      "train_rows": 20418
+    },
+    "retimed_9_features_balanced": {
+      "macro_f1": 0.6109,
+      "ci95": [
+        0.5994,
+        0.6219
+      ],
+      "train_rows": 20418
+    }
+  },
   "ranking": {
     "holdout_cutoff": "2026-11-25T05:55:19.328494+00:00",
     "eligible_users": 833,
     "users_with_liked_history": 825,
     "cluster_model": "ready",
+    "cluster_metrics": {
+      "k": 2,
+      "silhouette": 0.22777984462213652,
+      "median_pairwise_ari": 0.6333555581892657,
+      "cluster_counts": [
+        811,
+        162
+      ],
+      "passes_gate": false
+    },
     "metrics": {
       "cluster/ndcg@10": 0.004987,
       "cluster/ndcg@5": 0.003635,

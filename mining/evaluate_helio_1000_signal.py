@@ -25,7 +25,8 @@ from hybrid_ranking import popularity_scores, ranking_metrics
 from kmeans import fit_clusters
 from user_behavior_features import build_future_targets, build_snapshot
 from week6_tree_export import build_tree_model
-from preference_features import LABELS, prepare_events
+from preference_features import LABELS, label_for, prepare_events
+from week5_artifacts import TREE_FEATURES as WEEK5_TREE_FEATURES
 from week6_baseline_export import COHORT, TREE_FEATURES, _aware, _cluster_fragment, _backend, _catalog, _content_vectors, _csv_rows, _read_json, _source, _training_rows
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -109,9 +110,9 @@ def bootstrap_ci(actual, predicted, seed):
     return float(numpy.percentile(scores, 2.5)), float(numpy.percentile(scores, 97.5))
 
 
-def tree_predictions(train, validation, test):
-    bundle, _ = fit_preference_model(train, validation, feature_order=TREE_FEATURES)
-    _, encoded = matrix(test, TREE_FEATURES, bundle["medians"])
+def tree_predictions(train, validation, test, feature_order=TREE_FEATURES, class_weight="balanced"):
+    bundle, _ = fit_preference_model(train, validation, feature_order=feature_order, class_weight=class_weight)
+    _, encoded = matrix(test, feature_order, bundle["medians"])
     return [str(value) for value in bundle["tree"].predict(numpy.asarray(encoded, dtype=float))]
 
 
@@ -140,15 +141,49 @@ def evaluate(features, seed):
     return results
 
 
+def scored(actual, predicted, seed):
+    low, high = bootstrap_ci(actual, predicted, seed)
+    return {"macro_f1": round(macro_f1(actual, predicted), 4), "ci95": [round(low, 4), round(high, 4)]}
+
+
+def ablation(original_time_features, features, seed):
+    """Add one change at a time: spread timestamps, then class weighting, then the rating-history features."""
+    steps = [("original_timestamps_6_features", original_time_features, WEEK5_TREE_FEATURES, None),
+             ("retimed_6_features", features, WEEK5_TREE_FEATURES, None),
+             ("retimed_6_features_balanced", features, WEEK5_TREE_FEATURES, "balanced"),
+             ("retimed_9_features_balanced", features, TREE_FEATURES, "balanced")]
+    result = {}
+    for name, rows, feature_order, class_weight in steps:
+        train, validation, test = chronological_split(rows)
+        predicted = tree_predictions(train, validation, test, list(feature_order), class_weight)
+        result[name] = {**scored([row["label"] for row in test], predicted, seed), "train_rows": len(train)}
+    return result
+
+
+def oracle_ceiling(rows, genres, noise, seed):
+    """Macro-F1 of labelling every rating with the generator's noiseless score: no model can do better."""
+    noisy = [dict(row) for row in rows]
+    noiseless = [dict(row) for row in rows]
+    signal_ratings(noisy, genres, noise, seed)
+    signal_ratings(noiseless, genres, 0.0, seed)
+    label = lambda row: label_for(row["rating_value"], "oracle ceiling")
+    return round(macro_f1([label(row) for row in noisy], [label(row) for row in noiseless]), 4)
+
+
 def ranking_models(source, features, cutoff):
     """Popularity, cluster and tree fitted only on history before the ranking cutoff."""
     prior = build_snapshot(source, COHORT, cutoff)
     bundle, cluster_report = fit_clusters(prior)
     cluster = _cluster_fragment(prior, bundle, cluster_report)["cluster_model"] if bundle else None
+    detail = cluster_report["selection_detail"]
+    cluster_metrics = {"k": bundle["k"] if bundle else None, "silhouette": detail.get("silhouette"),
+                       "median_pairwise_ari": detail.get("median_pairwise_ari"),
+                       "cluster_counts": detail.get("cluster_counts"),
+                       "passes_gate": bool(bundle and bundle.get("signal_eligible"))}
     train, validation, _ = chronological_split([row for row in features if row["rated_at"] < cutoff])
     tree_bundle, _ = fit_preference_model(train, validation, feature_order=TREE_FEATURES)
     return {"popularity": popularity_scores(prior) or {}, "cluster_model": cluster,
-            "tree_model": build_tree_model(tree_bundle)}, prior
+            "tree_model": build_tree_model(tree_bundle)}, prior, cluster_metrics
 
 
 def ranking_report(source, features, catalog, vectors, end):
@@ -158,7 +193,7 @@ def ranking_report(source, features, catalog, vectors, end):
 
     times = sorted({row["event_time"] for row in source["ratings"]})
     cutoff = times[int(len(times) * 0.8)]
-    models, prior = ranking_models(source, features, cutoff)
+    models, prior, cluster_metrics = ranking_models(source, features, cutoff)
     artifact = {**models, "content_vectors": vectors}
     genres, titles = source["catalog_genres"], set(source["catalog_genres"])
     candidates = {user: titles.difference(prior["users"].get(user, {}).get("seen", ())) for user in source["ratings_by_user"]}
@@ -185,7 +220,7 @@ def ranking_report(source, features, catalog, vectors, end):
             print(f"ranking: {index}/{len(positives)} users", flush=True)
     warm = sum(bool(prior["users"].get(user, {}).get("liked_ids")) for user in positives)
     return {"holdout_cutoff": cutoff.isoformat(), "eligible_users": len(positives), "users_with_liked_history": warm,
-            "cluster_model": "ready" if models["cluster_model"] else "none",
+            "cluster_model": "ready" if models["cluster_model"] else "none", "cluster_metrics": cluster_metrics,
             "metrics": {name: round(float(numpy.mean(values)), 6) for name, values in sorted(scores.items())}}
 
 
@@ -231,7 +266,9 @@ def main():
     rows = _csv_rows(ORIGINAL / "ratings.csv")
     assert all(row["show_id"] in genres for row in rows)
     cutoff = _aware(_csv_rows(ORIGINAL / "week6_export_context.csv")[0]["export_cutoff"])
+    ceiling = oracle_ceiling(rows, genres, args.noise, args.seed)
     signal_ratings(rows, genres, args.noise, args.seed)
+    original_times = [dict(row) for row in rows]
     retime(rows, cutoff)
     fields = list(rows[0])
     write_csv(args.output / "ratings.csv", fields, ([row[field] for field in fields] for row in rows))
@@ -244,7 +281,11 @@ def main():
     vectors = _content_vectors(catalog)
     features = _training_rows(source, vectors, _backend(), cutoff)
     report = {"noise": args.noise, "seed": args.seed, "labels": dict(Counter(r["label"] for r in ratings)),
-              "tree_rows": len(features), **evaluate(features, args.seed)}
+              "tree_rows": len(features), "oracle_ceiling_macro_f1": ceiling, **evaluate(features, args.seed)}
+    early, early_watches, early_searches, _ = prepare_events(
+        original_times, _csv_rows(ORIGINAL / "watches_for_mining.csv"), _csv_rows(ORIGINAL / "searches.csv"))
+    early_source = _source(early, early_watches, early_searches, genres, universe)
+    report["ablation"] = ablation(_training_rows(early_source, vectors, _backend(), cutoff), features, args.seed)
     print(json.dumps(report, indent=2), flush=True)
     report["ranking"] = ranking_report(source, features, catalog_for_ranking(CATALOG), vectors, cutoff)
     args.metrics.parent.mkdir(parents=True, exist_ok=True)

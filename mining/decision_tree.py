@@ -162,7 +162,7 @@ def classification_metrics(actual, predicted):
 
 
 # Previously: mining/evaluate_preference_tree.py
-def tree_config(max_depth=None, ccp_alpha=0.0):
+def tree_config(max_depth=None, ccp_alpha=0.0, class_weight="balanced"):
     return {
         "criterion": "entropy",
         "max_depth": max_depth,
@@ -170,7 +170,7 @@ def tree_config(max_depth=None, ccp_alpha=0.0):
         "min_samples_leaf": MIN_SAMPLES_LEAF,
         "ccp_alpha": ccp_alpha,
         # liked is ~50% of ratings; without weights the tree starves neutral and disliked.
-        "class_weight": "balanced",
+        "class_weight": class_weight,
         "random_state": RANDOM_SEED,
     }
 
@@ -421,19 +421,20 @@ def _class_counts(rows):
 
 
 # Previously: mining/pre_rec_tree.py
-def _candidate_configs(x_train, train_labels):
-    configs = [("max_depth_1", tree_config(max_depth=1)), ("max_depth_3", tree_config(max_depth=3))]
-    path_tree = fit_tree(x_train, train_labels, tree_config())
+def _candidate_configs(x_train, train_labels, class_weight="balanced"):
+    configs = [("max_depth_1", tree_config(max_depth=1, class_weight=class_weight)),
+               ("max_depth_3", tree_config(max_depth=3, class_weight=class_weight))]
+    path_tree = fit_tree(x_train, train_labels, tree_config(class_weight=class_weight))
     path = path_tree.cost_complexity_pruning_path(x_train, train_labels)
     alphas = sorted({float(alpha) for alpha in path.ccp_alphas if float(alpha) > 0})
-    configs.extend((f"ccp_alpha_{alpha:.8g}", tree_config(ccp_alpha=alpha)) for alpha in alphas)
+    configs.extend((f"ccp_alpha_{alpha:.8g}", tree_config(ccp_alpha=alpha, class_weight=class_weight)) for alpha in alphas)
     return configs
 
 
 # Previously: mining/pre_rec_tree.py
-def _evaluate_candidates(x_train, train_labels, x_val, val_labels, model_features):
+def _evaluate_candidates(x_train, train_labels, x_val, val_labels, model_features, class_weight="balanced"):
     candidates, best = [], None
-    for name, config in _candidate_configs(x_train, train_labels):
+    for name, config in _candidate_configs(x_train, train_labels, class_weight):
         tree = fit_tree(x_train, train_labels, config)
         summary = tree_summary(tree, config, model_features)
         score = (float(f1_score(val_labels, tree.predict(x_val), labels=LABELS, average="macro", zero_division=0))
@@ -497,8 +498,10 @@ def _build_bundle(selected_tree, selected_name, selected_summary, medians, featu
 
 
 # Previously: mining/pre_rec_tree.py
-def fit_preference_model(train_rows, val_rows, feature_order=None):
-    """Fit train-median imputation plus entropy trees; select on validation macro-F1."""
+def fit_preference_model(train_rows, val_rows, feature_order=None, class_weight="balanced"):
+    """Fit train-median imputation plus entropy trees; select on validation macro-F1.
+
+    class_weight=None reproduces the unweighted tree of the ablation."""
     train_rows, val_rows = list(train_rows), list(val_rows)
     if not train_rows:
         raise ValueError("fit_preference_model requires training rows")
@@ -508,7 +511,7 @@ def fit_preference_model(train_rows, val_rows, feature_order=None):
     x_val = matrix(val_rows, feature_order, medians)[1] if val_rows else []
     train_labels = [row["label"] for row in train_rows]
     val_labels = [row["label"] for row in val_rows]
-    candidates, best = _evaluate_candidates(x_train, train_labels, x_val, val_labels, model_features)
+    candidates, best = _evaluate_candidates(x_train, train_labels, x_val, val_labels, model_features, class_weight)
     _, selected_name, selected_tree, selected_summary = best
     report = _build_report(feature_order, model_features, train_rows, val_rows, candidates,
                            selected_tree, selected_summary, x_val, val_labels)

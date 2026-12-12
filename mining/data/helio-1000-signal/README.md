@@ -44,10 +44,9 @@ Per-class F1: disliked 0.635, neutral 0.473, liked 0.725.
 | Original timestamps, six features | 0.410 |
 | Spread timestamps | 0.424 |
 | + `class_weight="balanced"` | 0.506 |
-| + three history features (prototype) | 0.595 |
-| + three history features (shipped pooled per-genre mean) | 0.611 |
+| + three rating-history features | 0.611 |
 
-The prototype rows come from a scratch probe. The last row is this script's output.
+The script writes these rows to the `ablation` key and the ceiling to `oracle_ceiling_macro_f1` in `metrics.json`. The ceilings at noise 0.1 and 0.05 come from `--noise 0.1` and `--noise 0.05` runs.
 
 ## Limits
 
@@ -61,4 +60,4 @@ cd mining
 PYTHONPATH=../backend/src .venv/bin/python evaluate_helio_1000_signal.py
 ```
 
-This takes about 15 minutes. Use `--noise` and `--seed` for other runs. Metrics are written to `mining/results/helio-1000-signal/metrics.json`.
+This takes about 25 minutes. `./reproduce.sh` at the repository root runs this and every other result in the report. Use `--noise` and `--seed` for other runs. Metrics are written to `mining/results/helio-1000-signal/metrics.json`.
