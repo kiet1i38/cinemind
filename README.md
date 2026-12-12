@@ -1,6 +1,6 @@
 # CineMind
 
-CineMind is a Netflix-inspired catalog and Data Mining prototype for the midterm project. It uses the Kaggle Netflix Movies and TV Shows dataset and includes normalized `ops`, `catalog`, `interaction`, and `auth` database boundaries.
+CineMind is a Netflix-inspired catalog and Data Mining prototype for a Data Mining course project. It uses the Kaggle Netflix Movies and TV Shows dataset and includes normalized `ops`, `catalog`, `interaction`, and `auth` database boundaries.
 
 ## Scope of this iteration
 
@@ -16,6 +16,23 @@ CineMind is a Netflix-inspired catalog and Data Mining prototype for the midterm
 - Anonymous interaction persistence that can merge into an account: bounded sessions, search events, watch signals, and half-star ratings
 - Backend `ops`, `catalog`, `interaction`, and `auth` schemas with PostgreSQL migrations, catalog ingestion, data-quality audit, and API endpoints
 - Protected three-scope database reset console for local and demo maintenance
+
+## Data Mining report and reproduction
+
+The course report is `docs/report/cinemind-data-mining-report.docx`, built from `docs/report/cinemind-data-mining-report.md` and organized by the CRISP-DM phases. It evaluates two datasets:
+
+- `mining/data/helio-1000/`: the original 1,000-user snapshot (Sections 5.3 and 5.4 of the report).
+- `mining/data/helio-1000-signal/`: the same users and titles with ratings regenerated from a known preference signal (Sections 5.1, 5.2, 5.4 and 5.5). Its `README.md` explains the generator.
+
+Every number in the report comes from `mining/results/helio-1000/metrics.csv` or `mining/results/helio-1000-signal/metrics.json`. The report appendix maps each table and figure to its key. To regenerate all results and figures (about 40 minutes):
+
+```bash
+python3 -m venv mining/.venv
+mining/.venv/bin/pip install -r mining/requirements.txt
+./reproduce.sh
+```
+
+On Windows, run the same steps in WSL, or in Git Bash with `mining/.venv/Scripts/pip` and `sh reproduce.sh`. An empty `git diff` at the end means the results match the report. `docs/report/build_report.sh` rebuilds the Word file and needs pandoc 3.x.
 
 ## Interactive architecture flow
 
@@ -42,7 +59,7 @@ The UI includes the TMDB attribution required for this prototype. Poster image r
 
 ## Data mining pipeline (KDD)
 
-The mining path is separate from poster enrichment. Catalog cleaning and the offline models live under `mining/`. The API in `backend/src/cinemind/recommendations/` loads their outputs and scores the signed-in user at request time. Popularity is a ranking baseline, not a fourth mining algorithm.
+This section maps the code by KDD step; the report groups the same steps by CRISP-DM phase. The mining path is separate from poster enrichment. Catalog cleaning and the offline models live under `mining/`. The API in `backend/src/cinemind/recommendations/` loads their outputs and scores the signed-in user at request time. Popularity is a ranking baseline, not a fourth mining algorithm.
 
 | KDD step | What it does | Where it lives |
 | --- | --- | --- |
@@ -72,17 +89,17 @@ Three callers use cosine, and they do not share one formula.
 | Tree feature `content_profile_similarity` | `backend/src/cinemind/recommendations/baseline_features.py`: `equal_weight_similarity` | Same equal-weight mean, computed per request |
 | Content mode on the API | `backend/src/cinemind/recommendations/core.py`: `content_similarity_scores`, then the blend inside `rank_recommendations` | Recency-weighted cosine, decay 30 days and rating intensity, then `0.8 * cosine + 0.2 * genre score` |
 
-Content mode and P(like) are empty until the user has at least one rating of 7 or higher.
+Content mode and P(like) are empty until the user has at least one rating of 8 or higher.
 
 ### Decision Tree and classification evaluation
 
-Labels are frozen in `mining/preference_features.py`: `label_for` maps 0–3 to `disliked`, 4–6 to `neutral`, and 7–10 to `liked`. Ratings 3.5 and 6.5 have no label.
+Labels are frozen in `mining/preference_features.py`: `label_for` maps 0–4.5 to `disliked`, 5–7.5 to `neutral`, and 8–10 to `liked`, so every half-star rating has a label. `docs/rating-label-thresholds.md` explains the cut points.
 
-The six pre-rating features are `TREE_FEATURES` in `mining/week5_artifacts.py`. `mining/decision_tree.py`: `fit_preference_model` fits an entropy tree, prunes with CCP, and keeps the candidate with the best validation macro-F1. `predict_liked` returns P(like).
+The tree uses nine pre-rating features, `TREE_FEATURES` in `mining/week6_baseline_export.py`: the six Week 5 features in `mining/week5_artifacts.py` plus `user_prior_mean`, `genre_prior_mean`, and `disliked_genre_affinity`. `mining/decision_tree.py`: `fit_preference_model` fits an entropy tree with `class_weight="balanced"`, prunes with CCP, and keeps the candidate with the best validation macro-F1. `predict_liked` returns P(like).
 
 The same file is the offline evaluator. `chronological_split` cuts train, validation, and test by time. `classification_metrics` writes macro-F1, accuracy, per-class precision, recall, F1, and the confusion matrix. `majority_result` is the majority-class baseline.
 
-`mining/week6_baseline_export.py`: `_fit_tree` and `_training_rows` fit that tree on the Week 6 cohort and write `tree_fragment.json`. At request time, `baseline_features.py`: `live_tree_features` builds the six features for the signed-in user, and `core.py`: `_tree_probability` walks the tree.
+`mining/week6_baseline_export.py`: `_fit_tree` and `_training_rows` fit that tree on the Week 6 cohort and write `tree_fragment.json`. At request time, `baseline_features.py`: `live_tree_features` builds the nine features for the signed-in user, and `core.py`: `_tree_probability` walks the tree.
 
 ### K-means
 
@@ -156,7 +173,7 @@ docker compose logs --tail 30 backend
 
 Preparation succeeded when the log contains `RECOMMENDATION_PREP status=ready`. A line with `status=skipped code=pseudonymous_key_invalid` means the seed was copied without the rewrite above.
 
-4. Open `http://127.0.0.1:5173`, create a local account, and rate one title 7 or higher. Then switch Ranking among Hybrid, Content, Clusters, Preference, and Popularity. A profile with no rating of 7 or higher has no cluster assignment, so Hybrid for that profile uses popularity and content only.
+4. Open `http://127.0.0.1:5173`, create a local account, and rate one title 8 or higher. Then switch Ranking among Hybrid, Content, Clusters, Preference, and Popularity. A profile with no rating of 8 or higher has no cluster assignment, so Hybrid for that profile uses popularity and content only.
 
 `tmp/week6/` is gitignored. Re-run step 3 after replacing the seed. Do not use `docker compose down -v` unless the local database and the built artifact should be deleted. More checks are in `docs/week6-run-dev.md`.
 
