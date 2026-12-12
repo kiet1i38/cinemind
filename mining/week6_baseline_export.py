@@ -17,15 +17,17 @@ from pathlib import Path
 
 from kmeans import assign_clusters, fit_clusters
 from decision_tree import chronological_split, classification_metrics, fit_preference_model, predict_liked
-from preference_features import LIKED_MIN_RATING, label_for
+from preference_features import DISLIKED_MAX_RATING, LIKED_MIN_RATING, label_for
 from hybrid_ranking import popularity_scores
 from user_behavior_features import ROOT, build_snapshot, group_by_user
-from week5_artifacts import TREE_FEATURES
+from week5_artifacts import TREE_FEATURES as WEEK5_TREE_FEATURES
 from week6_tree_export import build_tree_model
 
 
 BACKEND_SRC = ROOT / "backend" / "src"
 COHORT = "synthetic"
+# Must equal backend TREE_BASE_FEATURES; self_check asserts it.
+TREE_FEATURES = [*WEEK5_TREE_FEATURES, "user_prior_mean", "genre_prior_mean", "disliked_genre_affinity"]
 
 
 def _backend():
@@ -36,6 +38,7 @@ def _backend():
         assign_scaled_cluster,
         cluster_vector,
         equal_weight_similarity,
+        rating_history,
         tree_feature_rows,
         user_profile,
     )
@@ -48,6 +51,7 @@ def _backend():
         "vector": cluster_vector,
         "similarity": equal_weight_similarity,
         "rows": tree_feature_rows,
+        "history": rating_history,
         "profile": user_profile,
         "probability": _tree_probability,
     }
@@ -102,6 +106,12 @@ def _source(ratings, watches, searches, genres, universe) -> dict:
     }
 
 
+def with_history(user, ratings, catalog_genres, cutoff, helpers) -> dict:
+    """Attach the backend rating_history to a mining snapshot user."""
+    events = [{"show_id": r["show_id"], "rating_value": r["rating_value"], "rated_at": r["event_time"]} for r in ratings]
+    return {**user, "rating_history": helpers["history"](events, catalog_genres, cutoff)}
+
+
 def _training_rows(source, vectors, helpers, cutoff: datetime) -> list[dict]:
     rows = []
     sources_by_user = {
@@ -122,6 +132,8 @@ def _training_rows(source, vectors, helpers, cutoff: datetime) -> list[dict]:
         user = snapshot["users"].get(user_key)
         if user is None:
             continue
+        user = with_history(user, sources_by_user[user_key]["ratings"], source["catalog_genres"],
+                            event["event_time"], helpers)
         candidate_ids = [event["show_id"]]
         content = helpers["similarity"](user["liked_ids"], vectors, candidate_ids=candidate_ids)
         features = helpers["rows"](user, snapshot["catalog_genres"], candidate_ids, content)
@@ -172,7 +184,7 @@ def _fit_tree(rows: list[dict]):
     train, validation, test = split
     if not train or not validation:
         raise ValueError("baseline tree needs non-empty train and validation splits")
-    bundle, report = fit_preference_model(train, validation)
+    bundle, report = fit_preference_model(train, validation, feature_order=TREE_FEATURES)
     metrics = None
     if test:
         from decision_tree import matrix
@@ -216,7 +228,8 @@ def _fixture_source():
 
 def _parity(source, snapshot, bundle, tree_bundle, vectors) -> None:
     helpers = _backend()
-    user = snapshot["users"]["u1"]
+    user = with_history(snapshot["users"]["u1"], source["ratings_by_user"]["u1"], source["catalog_genres"],
+                        _aware(snapshot["cutoff"]), helpers)
     events = _serving_events(source, "u1")
     profile = helpers["profile"](
         events["ratings"], events["watches"], [], source["catalog_genres"], snapshot["genre_universe"],
@@ -226,6 +239,7 @@ def _parity(source, snapshot, bundle, tree_bundle, vectors) -> None:
     assert profile["watch_event_rows_7d"] == user["watch_event_rows_7d"]
     assert profile["unique_watched_titles_30d"] == user["unique_watched_titles_30d"]
     assert abs(profile["days_since_last_interaction"] - user["days_since_last_interaction"]) < 1e-9
+    assert profile["rating_history"] == user["rating_history"], (profile["rating_history"], user["rating_history"])
     for genre, share in user["genre_shares"].items():
         assert abs(profile["genre_shares"][genre] - share) < 1e-9
     model = _cluster_fragment(snapshot, bundle, {"selection_detail": {
@@ -255,8 +269,10 @@ def _serving_events(source, user_key) -> dict:
 
 def self_check() -> None:
     sys.path.insert(0, str(BACKEND_SRC))
+    from cinemind.recommendations.baseline_features import DISLIKED_MAX_RATING as SERVED_DISLIKED_MAX
     from cinemind.recommendations.baseline_features import LIKED_MIN_RATING as SERVED_LIKED_MIN
     assert float(LIKED_MIN_RATING) == SERVED_LIKED_MIN, "mining and serving disagree on the liked threshold"
+    assert float(DISLIKED_MAX_RATING) == SERVED_DISLIKED_MAX, "mining and serving disagree on the disliked threshold"
     source, cutoff = _fixture_source()
     snapshot = build_snapshot(source, COHORT, cutoff)
     bundle, report = fit_clusters(snapshot)

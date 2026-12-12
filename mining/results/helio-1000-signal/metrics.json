@@ -1,0 +1,75 @@
+{
+  "noise": 0.2,
+  "seed": 42,
+  "labels": {
+    "disliked": 7707,
+    "neutral": 9808,
+    "liked": 17515
+  },
+  "tree_rows": 34030,
+  "supports": {
+    "train": {
+      "neutral": 5689,
+      "disliked": 4535,
+      "liked": 10194
+    },
+    "validation": {
+      "liked": 3392,
+      "neutral": 1933,
+      "disliked": 1481
+    },
+    "test": {
+      "liked": 3435,
+      "neutral": 1892,
+      "disliked": 1479
+    }
+  },
+  "tree": {
+    "macro_f1": 0.6109,
+    "ci95": [
+      0.5994,
+      0.6219
+    ],
+    "f1_by_class": {
+      "disliked": 0.6345,
+      "neutral": 0.4729,
+      "liked": 0.7253
+    }
+  },
+  "majority": {
+    "macro_f1": 0.2236,
+    "ci95": [
+      0.22,
+      0.227
+    ],
+    "f1_by_class": {
+      "disliked": 0.0,
+      "neutral": 0.0,
+      "liked": 0.6708
+    }
+  },
+  "stratified_random": {
+    "macro_f1": 0.3353,
+    "ci95": [
+      0.3244,
+      0.3469
+    ],
+    "f1_by_class": {
+      "disliked": 0.2255,
+      "neutral": 0.277,
+      "liked": 0.5034
+    }
+  },
+  "tree_shuffled_labels": {
+    "macro_f1": 0.3284,
+    "ci95": [
+      0.3182,
+      0.339
+    ],
+    "f1_by_class": {
+      "disliked": 0.2378,
+      "neutral": 0.3128,
+      "liked": 0.4345
+    }
+  }
+}

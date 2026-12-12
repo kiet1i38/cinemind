@@ -169,6 +169,8 @@ def tree_config(max_depth=None, ccp_alpha=0.0):
         "min_samples_split": MIN_SAMPLES_SPLIT,
         "min_samples_leaf": MIN_SAMPLES_LEAF,
         "ccp_alpha": ccp_alpha,
+        # liked is ~50% of ratings; without weights the tree starves neutral and disliked.
+        "class_weight": "balanced",
         "random_state": RANDOM_SEED,
     }
 
@@ -495,12 +497,12 @@ def _build_bundle(selected_tree, selected_name, selected_summary, medians, featu
 
 
 # Previously: mining/pre_rec_tree.py
-def fit_preference_model(train_rows, val_rows):
+def fit_preference_model(train_rows, val_rows, feature_order=None):
     """Fit train-median imputation plus entropy trees; select on validation macro-F1."""
     train_rows, val_rows = list(train_rows), list(val_rows)
     if not train_rows:
         raise ValueError("fit_preference_model requires training rows")
-    feature_order = list(TREE_FEATURES)
+    feature_order = list(feature_order or TREE_FEATURES)
     medians = fit_medians(train_rows, feature_order)
     model_features, x_train = matrix(train_rows, feature_order, medians)
     x_val = matrix(val_rows, feature_order, medians)[1] if val_rows else []

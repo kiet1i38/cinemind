@@ -7,7 +7,12 @@ from unittest.mock import patch
 from uuid import UUID
 
 from cinemind.recommendations.artifacts import RecommendationArtifactStore, seal_artifact
-from cinemind.recommendations.baseline_features import TREE_BASE_FEATURES, baseline_readiness
+from cinemind.recommendations.baseline_features import (
+    TREE_BASE_FEATURES,
+    baseline_readiness,
+    tree_feature_rows,
+    user_profile,
+)
 from cinemind.recommendations.service import RecommendationService
 
 
@@ -97,6 +102,34 @@ class BaselineReadinessTests(unittest.TestCase):
         )
 
 
+class HistoryFeatureTests(unittest.TestCase):
+    def test_history_features_summarize_prior_ratings(self):
+        genres = {"a1": {"Action"}, "a2": {"Action"}, "d1": {"Drama"}, "a3": {"Action"}, "d3": {"Drama"}}
+        at = "2026-10-15T00:00:00+00:00"
+        ratings = [
+            {"show_id": "a1", "rating": 9, "event_at": at},
+            {"show_id": "a2", "rating": 3, "event_at": at},
+            {"show_id": "d1", "rating": 7, "event_at": at},
+            {"show_id": "a3", "rating": 0, "event_at": at},  # legacy "No rating" is ignored
+        ]
+        profile = user_profile(ratings, [], [], genres, ["Action", "Drama"], datetime(2026, 10, 16, tzinfo=timezone.utc))
+        rows = tree_feature_rows(profile, genres, ["a3", "d3"], None)
+        names = list(TREE_BASE_FEATURES)
+        history = {show: dict(zip(names[-3:], row[-3:])) for show, row in rows.items()}
+
+        self.assertEqual(len(rows["a3"]), len(names))
+        self.assertAlmostEqual(history["a3"]["user_prior_mean"], 19 / 3)
+        self.assertAlmostEqual(history["a3"]["genre_prior_mean"], 6.0)
+        self.assertEqual(history["a3"]["disliked_genre_affinity"], 1.0)
+        self.assertAlmostEqual(history["d3"]["genre_prior_mean"], 7.0)
+        self.assertEqual(history["d3"]["disliked_genre_affinity"], 0.0)
+
+    def test_cold_user_has_missing_history(self):
+        profile = user_profile([], [], [], {"a1": {"Action"}}, ["Action"], datetime(2026, 10, 16, tzinfo=timezone.utc))
+        row = tree_feature_rows(profile, {"a1": {"Action"}}, ["a1"], None)["a1"]
+        self.assertEqual(row[-3:], [None, None, 0.0])
+
+
 class LiveBaselineTests(unittest.TestCase):
     def setUp(self):
         clock = patch("cinemind.recommendations.service.datetime", wraps=datetime)
@@ -117,7 +150,7 @@ class LiveBaselineTests(unittest.TestCase):
                 "liked-drama": {"drama": 1.0},
                 "drama-pick": {"drama": 1.0},
             },
-            "tree_features_by_show": {"action-pick": [0.0] * 6},
+            "tree_features_by_show": {"action-pick": [0.0] * len(TREE_BASE_FEATURES)},
             "cluster_model": cluster_model(),
             "tree_model": tree_model(),
             "disabled_components": {},

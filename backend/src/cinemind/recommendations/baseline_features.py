@@ -22,6 +22,9 @@ TREE_BASE_FEATURES = (
     "unique_watched_titles_30d",
     "liked_titles_30d",
     "days_since_last_interaction",
+    "user_prior_mean",
+    "genre_prior_mean",
+    "disliked_genre_affinity",
 )
 CLUSTER_SPACE = "scaled_genre_share_v1"
 POPULARITY_VERSION = "week6-tfidf-popularity-v2"
@@ -30,6 +33,7 @@ HISTORY_DAYS = 30
 RECENT_DAYS = 7
 # Why 8: docs/rating-label-thresholds.md. Must match mining preference_features.LIKED_MIN_RATING.
 LIKED_MIN_RATING = 8.0
+DISLIKED_MAX_RATING = 4.5
 
 
 def parse_event_time(value: Any) -> datetime | None:
@@ -100,6 +104,43 @@ def genre_shares(liked_ids: list[str], catalog_genres: Mapping[str, set[str]], u
     return {genre: totals[genre] / with_genre for genre in universe}
 
 
+def rating_history(
+    ratings: list[Mapping[str, Any]], catalog_genres: Mapping[str, set[str]], cutoff: datetime
+) -> dict[str, Any]:
+    """Latest prior rating per title, summarized for the three history tree features."""
+
+    values: list[float] = []
+    genre_rating: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
+    disliked_genres: dict[str, int] = defaultdict(int)
+    for show_id, event in _latest_ratings(ratings, cutoff).items():
+        rating = _rating_value(event)
+        if rating is None or rating <= 0.0:  # 0 is the legacy "No rating" row
+            continue
+        values.append(rating)
+        for genre in catalog_genres.get(show_id, set()):
+            genre_rating[genre][0] += rating
+            genre_rating[genre][1] += 1.0
+            if rating <= DISLIKED_MAX_RATING:
+                disliked_genres[genre] += 1
+    return {
+        "rating_mean": math.fsum(values) / len(values) if values else None,
+        "genre_rating": dict(genre_rating),
+        "disliked_genres": dict(disliked_genres),
+    }
+
+
+def _history_features(history: Mapping[str, Any], genres: set[str]) -> list[float | None]:
+    genre_rating = history.get("genre_rating", {})
+    total, count = (math.fsum(genre_rating[g][i] for g in genres if g in genre_rating) for i in (0, 1))
+    disliked = history.get("disliked_genres", {})
+    disliked_mass = sum(disliked.values())
+    return [
+        history.get("rating_mean"),
+        total / count if count else None,
+        sum(disliked.get(g, 0) for g in genres) / disliked_mass if disliked_mass else 0.0,
+    ]
+
+
 def _watch_activity(watches, catalog_genres, history_start, recent_start, cutoff):
     watched_30d = {
         str(event.get("show_id") or "")
@@ -156,6 +197,7 @@ def user_profile(
         "liked_titles_30d": len(liked_ids),
         "days_since_last_interaction": None if not moments else (cutoff - max(moments)).total_seconds() / 86400,
         "ready": with_genre > 0,
+        "rating_history": rating_history(ratings, catalog_genres, cutoff),
     }
 
 
@@ -245,10 +287,11 @@ def tree_feature_rows(
     candidate_ids: list[str],
     content_map: Mapping[str, float] | None,
 ) -> dict[str, list[float | None]]:
-    """Six raw features per candidate. Missing similarity stays None."""
+    """Raw TREE_BASE_FEATURES per candidate. Missing similarity and history stay None."""
 
     rows: dict[str, list[float | None]] = {}
     shares = profile["genre_shares"]
+    history = profile.get("rating_history") or {}
     for show_id in candidate_ids:
         genres = catalog_genres.get(show_id, set())
         content = None if content_map is None else content_map.get(show_id)
@@ -259,6 +302,7 @@ def tree_feature_rows(
             int(profile["unique_watched_titles_30d"]),
             int(profile["liked_titles_30d"]),
             profile["days_since_last_interaction"],
+            *_history_features(history, genres),
         ]
     return rows
 
